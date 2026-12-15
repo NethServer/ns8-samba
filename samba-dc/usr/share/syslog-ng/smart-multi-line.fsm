@@ -1,0 +1,3 @@
+# Placeholder: Ubuntu syslog-ng-core does not ship this file.
+# smart multi-line mode is not used; one rule avoids the startup warning.
+start_state	/^$/	start_state
