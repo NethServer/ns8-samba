@@ -249,6 +249,11 @@ Access TimescaleDB on port 15432 as user `postgres` (full privileges) or
 `samba_audit` (select-only privileges). Passwords are saved into
 `state/timescaledb.env`
 
+When `timescaledb.service` starts, it updates the TimescaleDB extension of
+the `samba_audit` database to the version shipped by the container
+image, before Samba connects to it. The result is logged in the journal
+of the service.
+
 By default, no events from the Samba `vfs_full_audit` module are logged.
 Audit logging must be explicitly enabled per share using the share
 management actions. For example:
