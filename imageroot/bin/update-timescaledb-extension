@@ -1,0 +1,59 @@
+#!/bin/bash
+
+#
+# Copyright (C) 2026 Nethesis S.r.l.
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+
+#
+# Update the TimescaleDB extension of the samba_audit database to the
+# version shipped by the running image. A new image does not update the
+# extension of an existing database: without this step it keeps the
+# version of the first install, or of the restored backup.
+#
+# It runs as ExecStartPost of timescaledb.service, before samba-dc starts
+# (see After= in samba-dc.service): the update terminates the sessions
+# that already loaded the old version, like the syslog-ng one.
+#
+# On failure it exits non-zero, but the "-" prefix of ExecStartPost=
+# keeps TimescaleDB running: the old extension version works as long as
+# the image ships its library, and the next start retries the update.
+#
+
+exec 1>&2
+
+container=timescaledb
+database=samba_audit
+
+function tsdb_psql()
+{
+    # -X: ALTER EXTENSION must be the first command of the session
+    podman exec "${container}" psql -X -v ON_ERROR_STOP=1 --username=postgres --dbname="${database}" "$@"
+}
+
+# Wait for the TCP listener: the entrypoint runs a temporary server on
+# the Unix socket only, while it initializes a new database.
+attempts=60
+until podman exec "${container}" pg_isready -q -h 127.0.0.1 --username=postgres ; do
+    if (( --attempts <= 0 )); then
+        echo "TimescaleDB is not ready, extension update skipped"
+        exit 1
+    fi
+    sleep 1
+done
+
+if ! versions=$(tsdb_psql -Atc "SELECT e.extversion, a.default_version FROM pg_extension e JOIN pg_available_extensions a ON a.name = e.extname WHERE e.extname = 'timescaledb'"); then
+    echo "Cannot read the TimescaleDB extension version, update skipped"
+    exit 1
+fi
+
+IFS='|' read -r current_version target_version <<<"${versions}"
+if [[ -z "${current_version}" || "${current_version}" == "${target_version}" ]]; then
+    exit 0
+fi
+
+echo "Updating TimescaleDB extension from ${current_version} to ${target_version}"
+if ! tsdb_psql -c "ALTER EXTENSION timescaledb UPDATE TO '${target_version}'" ; then
+    echo "TimescaleDB extension update failed, it remains at version ${current_version}"
+    exit 1
+fi
